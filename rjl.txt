@@ -1,0 +1,93 @@
+// ==========================
+// Mini Telegram - все в одном
+// ==========================
+
+const express = require('express');
+const http = require('http');
+const WebSocket = require('ws');
+
+const app = express();
+const server = http.createServer(app);
+const wss = new WebSocket.Server({ server });
+
+let users = {}; // { userId: ws }
+
+// =================== WebSocket сервер ===================
+wss.on('connection', (ws) => {
+  ws.on('message', (message) => {
+    const data = JSON.parse(message);
+    if(data.type === 'register') {
+      users[data.userId] = ws;
+    }
+    if(data.type === 'message') {
+      const target = users[data.to];
+      if(target) target.send(JSON.stringify({type:'message', from:data.from, text:data.text}));
+    }
+    if(data.type === 'signal') {
+      const target = users[data.to];
+      if(target) target.send(JSON.stringify({type:'signal', from:data.from, signal:data.signal}));
+    }
+    if(data.type === 'call') {
+      const target = users[data.to];
+      if(target) target.send(JSON.stringify({type:'call', from:data.from}));
+    }
+  });
+
+  ws.on('close', () => {
+    for(let id in users) if(users[id] === ws) delete users[id];
+  });
+});
+
+// =================== Встроенный фронтенд ===================
+app.get('/', (req, res) => {
+  res.send(`
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mini Telegram</title>
+<script src="https://cdn.jsdelivr.net/npm/simple-peer@9/simplepeer.min.js"></script>
+<style>
+body { font-family: Helvetica, sans-serif; background:#f0f0f0; padding:20px; }
+.container { max-width:500px; margin:auto; background:white; padding:15px; border-radius:8px; box-shadow:0 0 10px rgba(0,0,0,0.1); }
+input, button { padding:6px; margin:4px; border-radius:4px; border:1px solid #ccc; }
+button { cursor:pointer; }
+.videos { display:flex; justify-content:space-between; margin-top:10px; }
+video { width:48%; border:1px solid #ccc; border-radius:4px; }
+#chat { border:1px solid #ccc; height:200px; overflow-y:scroll; padding:4px; background:#fafafa; margin-top:8px; border-radius:4px; }
+.row { display:flex; margin-bottom:4px; }
+.row input { flex:1; margin-right:4px; }
+</style>
+</head>
+<body>
+<div class="container">
+<h2>Mini Telegram</h2>
+
+<div class="row">
+<input id="userid" placeholder="Your ID">
+<button onclick="register()">Register</button>
+</div>
+
+<div class="row">
+<input id="toid" placeholder="Send to">
+<input id="msg" placeholder="Message">
+<button onclick="sendMessage()">Send</button>
+</div>
+
+<button onclick="startCall()">Call</button>
+
+<div id="chat"></div>
+
+<div class="videos">
+<video id="localVideo" autoplay muted></video>
+<video id="remoteVideo" autoplay></video>
+</div>
+</div>
+
+<script>
+const ws = new WebSocket('ws://' + location.host);
+let userId='';
+let peer;
+
+ws.onmessage = (msg)
